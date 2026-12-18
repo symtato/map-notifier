@@ -10,29 +10,36 @@ const DefaultSettings = {
         "notifyParty": true,
         "tips": true,
         "markers": true,
-        "markerItem": "88704"
+        "markerItem": 88704,
+        "debug": false,
+        "loginMessage": true
     }
+
+function freshDefaults() {
+    return JSON.parse(JSON.stringify(DefaultSettings));
+}
 
 module.exports = function MigrateSettings(from_ver, to_ver, settings) {
     if (from_ver === undefined) {
-        // Migrate legacy config file
-        return Object.assign(Object.assign({}, DefaultSettings), settings);
+        // Migrate legacy config file: saved choices win, new defaults
+        // fill in anything the old file did not have.
+        return Object.assign(freshDefaults(), settings);
     } else if (from_ver === null) {
         // No config file exists, use default settings
-        return DefaultSettings;
+        return freshDefaults();
     } else {
-        // Migrate from older version (using the new system) to latest one
         if (from_ver + 1 < to_ver) {
-            // Recursively upgrade in one-version steps
             settings = MigrateSettings(from_ver, from_ver + 1, settings);
             return MigrateSettings(from_ver + 1, to_ver, settings);
         }
 
-        // If we reach this point it's guaranteed that from_ver === to_ver - 1, so we can implement
-        // a switch for each version step that upgrades to the next version. This enables us to
-        // upgrade from any version to the latest version without additional effort!
         switch (to_ver) {
             case 2:
+                // v0.1.0 Ascendant test build: add debug (off) and
+                // loginMessage (on) without touching the existing
+                // whitelist or any saved choice.
+                if (settings.debug === undefined) settings.debug = false;
+                if (settings.loginMessage === undefined) settings.loginMessage = true;
                 break;
         }
 

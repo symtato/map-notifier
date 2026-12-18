@@ -1,168 +1,324 @@
 'use strict';
 
-const Prim = "#9f80ff", Seco = "#bf80ff", Tert = "#df80ff", Gry = "#999999", Wht = "#ffffff", Org = "#ffbf80", Red = "#ff8080"
+// map-notifier v0.1.0 — first TERA Ascendant test build.
+// Original mod by Maxeman (Maxeman5126/map-notifier); this fork adds
+// definition-version fallback, a guarded loot parser, a login state
+// message, and opt-in debug logging so one in-game test run shows
+// exactly which packet definitions / system-message ids Ascendant uses.
 
-module.exports = function myDbg(mod) {
-	const MSG = new TeraMessage(mod);
+const VERSION = '0.1.0';
+
+module.exports = function MapNotifier(mod) {
+	const MSG = new TeraMessage(mod, sendAnyVersion);
 	const regexId = /#(\d*)@/;
-	
+
+	const defaults = {
+		whitelist: {},
+		enabled: true,
+		notifyParty: true,
+		tips: true,
+		markers: true,
+		markerItem: 88704,
+		debug: false,
+		loginMessage: true,
+	};
+	if (!mod.settings || typeof mod.settings !== 'object') mod.settings = {};
+	for (const key of Object.keys(defaults)) {
+		if (mod.settings[key] === undefined) mod.settings[key] = defaults[key];
+	}
+	if (!mod.settings.whitelist || typeof mod.settings.whitelist !== 'object') {
+		mod.settings.whitelist = {};
+	}
+
 	let droppedItems = new Map(),
 		spawnedMarkers = new Set();
-	
-	mod.command.add("map", {
+
+	const hookedVersions = {};
+	const sendVersions = {};
+
+	function debugLog(...args) {
+		if (mod.settings.debug) mod.log('[map-notifier][debug]', ...args);
+	}
+
+	function hookAnyVersion(name, preferred, callback) {
+		const candidates = [...new Set([preferred, 9, 8, 7, 6, 5, 4, 3, 2, 1, 14, 13, 12, 11, 10])];
+		let lastError = null;
+		for (const version of candidates) {
+			try {
+				const handle = mod.hook(name, version, callback);
+				hookedVersions[name] = version;
+				debugLog(`Hooked ${name} definition v${version}`);
+				return { handle, version };
+			} catch (err) {
+				lastError = err;
+			}
+		}
+		debugLog(`FAILED to hook ${name} at any definition version:`, lastError && lastError.message);
+		return null;
+	}
+
+	function sendAnyVersion(name, preferred, payload) {
+		const first = sendVersions[name] !== undefined ? sendVersions[name] : preferred;
+		const candidates = [...new Set([first, preferred, 9, 8, 7, 6, 5, 4, 3, 2, 1])];
+		let lastError = null;
+		for (const version of candidates) {
+			try {
+				mod.send(name, version, payload);
+				if (sendVersions[name] !== version) {
+					sendVersions[name] = version;
+					debugLog(`Send ${name} works at definition v${version}`);
+				}
+				return version;
+			} catch (err) {
+				lastError = err;
+			}
+		}
+		debugLog(`FAILED to send ${name} at any definition version:`, lastError && lastError.message);
+		return null;
+	}
+
+	mod.command.add('map', {
 		$none() {
 			mod.settings.enabled = !mod.settings.enabled;
-            mod.command.message(`Map Notifier ${mod.settings.enabled?'en':'dis'}abled.`);
+			mod.command.message(`Map Notifier ${mod.settings.enabled ? 'en' : 'dis'}abled.`);
 		},
 		party() {
 			mod.settings.notifyParty = !mod.settings.notifyParty;
-            mod.command.message(`Map notifications showing ${mod.settings.notifyParty?'in party chat':'locally only'}.`);
+			mod.command.message(`Map notifications showing ${mod.settings.notifyParty ? 'in party chat' : 'locally only'}.`);
 		},
 		tips() {
 			mod.settings.tips = !mod.settings.tips;
-            mod.command.message(`Map tips now ${mod.settings.tips?'en':'dis'}abled.`);
+			mod.command.message(`Map tips now ${mod.settings.tips ? 'en' : 'dis'}abled.`);
 		},
 		markers() {
-			if(mod.settings.markers) spawnedMarkers.clear();
+			if (mod.settings.markers) spawnedMarkers.clear();
 			mod.settings.markers = !mod.settings.markers;
-            mod.command.message(`Map markers ${mod.settings.markers?'en':'dis'}abled.`);
+			mod.command.message(`Map markers ${mod.settings.markers ? 'en' : 'dis'}abled.`);
 		},
 		markerItem(id) {
 			if (!id) return mod.command.message(`${id} invalid command usage consult readme for an example.`);
-			
 			const matchedId = id.match(regexId);
 			if (!matchedId) return mod.command.message(`${id} is not a valid item id, consult readme for an example.`);
 			const parsedId = parseInt(matchedId[1], 10);
-
 			mod.command.message(`Changing Marker Item from ${linkItem(mod.settings.markerItem)} to ${linkItem(parsedId)}`);
 			mod.settings.markerItem = parsedId;
 		},
 		list(action, id, tip) {
 			if (!id) {
-				Object.keys(mod.settings.whitelist).forEach(key => {
-					mod.command.message(`${linkItem(Number(key))} tip: ${mod.settings.whitelist[key]}`);
+				const keys = Object.keys(mod.settings.whitelist);
+				if (!keys.length) return mod.command.message('Map Notifier whitelist is empty.');
+				keys.forEach(key => {
+					mod.command.message(`${linkItem(Number(key))} (${key}) tip: ${mod.settings.whitelist[key]}`);
 				});
 			} else {
 				const matchedId = id.match(regexId);
 				if (!matchedId) return mod.command.message(`${id} is not a valid item id, consult readme for an example`);
 				const parsedId = parseInt(matchedId[1], 10);
-
-				if (action === "add") {
+				if (action === 'add') {
 					mod.settings.whitelist[parsedId] = tip;
-					//TODO: What if the tip is too long for chat? Set a limit?
-					//TODO: Can I add map markers in the tip?
 					mod.command.message(`added item ${linkItem(parsedId)} to whitelist with tip ${tip}`);
-				} else if (action === "remove") {
+				} else if (action === 'remove') {
 					if (!(parsedId in mod.settings.whitelist)) {
-						mod.command.message(`Item ${linkItem(parsedId)} was not found on whitelist`)
+						mod.command.message(`Item ${linkItem(parsedId)} was not found on whitelist`);
 						return;
 					}
 					delete mod.settings.whitelist[parsedId];
 					mod.command.message(`removed item ${linkItem(parsedId)} from whitelist`);
 				}
 			}
-		}
+		},
+		// Optional, not necessary for normal use: verbose Toolbox-log
+		// diagnostics for checking packet definitions and loot parsing
+		// on a new server build.
+		debug() {
+			mod.settings.debug = !mod.settings.debug;
+			mod.command.message(`Map Notifier debug logging ${mod.settings.debug ? 'en' : 'dis'}abled.`);
+			if (mod.settings.debug) {
+				debugLog(`v${VERSION} debug on. Hooked definition versions:`, JSON.stringify(hookedVersions));
+				debugLog('Settings:', JSON.stringify({
+					enabled: mod.settings.enabled,
+					notifyParty: mod.settings.notifyParty,
+					tips: mod.settings.tips,
+					markers: mod.settings.markers,
+					markerItem: mod.settings.markerItem,
+					whitelistIds: Object.keys(mod.settings.whitelist),
+				}));
+			}
+		},
+		// Optional, not necessary for normal use.
+		loginmsg() {
+			mod.settings.loginMessage = !mod.settings.loginMessage;
+			mod.command.message(`Map Notifier login message ${mod.settings.loginMessage ? 'en' : 'dis'}abled.`);
+		},
 	});
-	//clear data if loading new zone.
-	mod.hook('S_LOAD_TOPO', 'raw', () => {droppedItems.clear(),spawnedMarkers.clear()});
-	//Track dropped and picked up items for markers
-	mod.hook('S_SPAWN_DROPITEM', 8, e => {if(mod.settings.enabled && mod.settings.markers) sSpawnDropItem(e)})
-	mod.hook('S_DESPAWN_DROPITEM', 4, e => {if(mod.settings.enabled && mod.settings.markers && droppedItems.has(e.gameId)) sDespawnDropItem(e)})
-	//Notifications of looted items by self and party
-	mod.hook("S_SYSTEM_MESSAGE", 1, (e) => {if(mod.settings.enabled) sSystemMessage(e)})
-	mod.hook("S_SYSTEM_MESSAGE_LOOT_ITEM", 1, (e) => {if(mod.settings.enabled) sSystemMessageLootItem(e)})
-		
-	function sSystemMessage(event){
-		if (event.message.substring(0,event.message.indexOf('\u000b')) === '@679') {
-			sysMessage(event.message,false);
-		}
+
+	// Login state message, once per login. Guarded so a missing or
+	// differently-versioned S_LOGIN can never kill module load.
+	try {
+		hookAnyVersion('S_LOGIN', 14, () => {
+			setTimeout(() => {
+				if (!mod.settings.loginMessage) return;
+				mod.command.message(
+					`Map Notifier v${VERSION} is ${mod.settings.enabled ? 'ON' : 'OFF'} ` +
+					`(party notice ${mod.settings.notifyParty ? 'on' : 'off'}, markers ${mod.settings.markers ? 'on' : 'off'}). ` +
+					`"/8 map" toggles it.`);
+			}, 3000);
+		});
+	} catch (err) {
+		debugLog('S_LOGIN hook unavailable; no login state message.', err && err.message);
 	}
-	function sSystemMessageLootItem(event){
-		if (event.sysmsg.substring(0,event.sysmsg.indexOf('\u000b')) === '@379') {
-			sysMessage(event.sysmsg,true);
-		}
+
+	// Clear data if loading new zone.
+	try {
+		mod.hook('S_LOAD_TOPO', 'raw', () => { droppedItems.clear(); spawnedMarkers.clear(); });
+		hookedVersions.S_LOAD_TOPO = 'raw';
+	} catch (err) {
+		debugLog('S_LOAD_TOPO raw hook failed:', err && err.message);
 	}
-	
-	function sysMessage(message,myLoot){
-		const sysMsg = mod.parseSystemMessage(message)
-		let itm = sysMsg.tokens.ItemName;
-		let ixq = itm.indexOf('?')
-		let ixitem = itm.indexOf('item')
-		let ixdbid = itm.indexOf('dbid')
-		let item = Number(itm.substring(ixitem+5,(ixq>0 ? ixq : itm.length)))
-		let dbid = itm.substring(ixdbid+5)
-		//TODO: display item with appropriate dbid if available
-		if (!(item in mod.settings.whitelist)) return;
-		const itemString = `${MSG.BLU("Map Notifier: ")}${linkItem(item)}${MSG.BLU(" picked up by ")} ${MSG.clr(myLoot ? mod.game.me.name : sysMsg.tokens.PartyPlayerName,Seco)}`
-		//TODO: configure option for notice chat vs party chat or both.
+	// Track dropped and picked up items for markers. Handlers run even
+	// when notifications are off so debug sees the traffic; the
+	// enabled/markers checks live inside.
+	hookAnyVersion('S_SPAWN_DROPITEM', 8, e => sSpawnDropItem(e));
+	hookAnyVersion('S_DESPAWN_DROPITEM', 4, e => sDespawnDropItem(e));
+	// Notifications of looted items by self and party.
+	hookAnyVersion('S_SYSTEM_MESSAGE', 1, e => sSystemMessage(e));
+	hookAnyVersion('S_SYSTEM_MESSAGE_LOOT_ITEM', 1, e => sSystemMessageLootItem(e));
+
+	function sysMsgId(message) {
+		if (typeof message !== 'string') return null;
+		const cut = message.indexOf('\u000b');
+		return cut >= 0 ? message.substring(0, cut) : message;
+	}
+
+	function sSystemMessage(event) {
+		const id = sysMsgId(event && event.message);
+		debugLog(`S_SYSTEM_MESSAGE id=${id}`);
+		if (id === '@679') sysMessage(event.message, false);
+	}
+	function sSystemMessageLootItem(event) {
+		const id = sysMsgId(event && event.sysmsg);
+		debugLog(`S_SYSTEM_MESSAGE_LOOT_ITEM id=${id}`);
+		if (id === '@379') sysMessage(event.sysmsg, true);
+	}
+
+	function sysMessage(message, partyLoot) {
+		let sysMsg;
+		try {
+			sysMsg = mod.parseSystemMessage(message);
+		} catch (err) {
+			debugLog('parseSystemMessage threw:', err && err.message, 'raw:', message);
+			return;
+		}
+		const tokens = (sysMsg && sysMsg.tokens) || {};
+		const itm = tokens.ItemName;
+		if (typeof itm !== 'string' || !itm) {
+			debugLog('Loot message with no ItemName token. Token keys:',
+				Object.keys(tokens).join(','), 'raw:', message);
+			return;
+		}
+		let item = NaN;
+		const match = itm.match(/item[:#]?(\d+)/);
+		if (match) item = Number(match[1]);
+		if (!Number.isFinite(item)) {
+			debugLog('Could not parse item id from ItemName token:', itm, 'raw:', message);
+			return;
+		}
+		const player = partyLoot
+			? (tokens.PartyPlayerName || '(unknown party member)')
+			: (mod.game && mod.game.me && mod.game.me.name) || '(me)';
+		const hit = item in mod.settings.whitelist;
+		debugLog(`Loot parsed: item=${item} (${itemDesc(item)}) player=${player} ` +
+			`source=${partyLoot ? 'party' : 'own'} whitelist=${hit ? 'HIT' : 'miss'} ` +
+			`enabled=${mod.settings.enabled} notifyParty=${mod.settings.notifyParty}`);
+		if (!hit || !mod.settings.enabled) return;
+
+		const itemString = `${MSG.BLU('Map Notifier: ')}${linkItem(item)}${MSG.BLU(' picked up by ')} ${MSG.clr(player, '#bf80ff')}`;
 		mod.settings.notifyParty ? MSG.partyOut(itemString) : MSG.party(itemString);
-		if (mod.settings.whitelist[item] == undefined || !(mod.settings.tips)) return;
-		const tipString = `${MSG.BLU("Map Notifier Tip: ")}${MSG.BLU(mod.settings.whitelist[item])}`
-		//TODO: configure option for notice chat vs party chat or both.
+		if (mod.settings.whitelist[item] == undefined || !mod.settings.tips) return;
+		const tipString = `${MSG.BLU('Map Notifier Tip: ')}${MSG.BLU(mod.settings.whitelist[item])}`;
 		mod.settings.notifyParty ? MSG.partyOut(tipString) : MSG.party(tipString);
 	}
 
-	function sSpawnDropItem(event){
-		if(!(event.item in mod.settings.whitelist && event.owners.some(owner => owner === mod.game.me.playerId))) return;
-		//spawn a marker item
-		spawnMarker(event.gameId,event.loc);
-		//Update droppedItems list with the new item
-		droppedItems.set(event.gameId, Object.assign(event, {name: itemDesc(event.item)}));
-    }
-	
-    function itemDesc(s) {
-        const data = mod.game.data.items.get(s)
-        return data ? data.name : "Undefined"
-    }
-	function linkItem(item){
-		return MSG.RED("<ChatLinkAction param=\"1#####"+item+"@-1\">["+itemDesc(item)+"]</ChatLinkAction>")
+	function sSpawnDropItem(event) {
+		if (!event) return;
+		const hit = event.item in mod.settings.whitelist;
+		const owners = Array.isArray(event.owners) ? event.owners : null;
+		const mine = owners
+			? owners.some(owner => String(owner) === String(mod.game.me.playerId))
+			: false;
+		debugLog(`S_SPAWN_DROPITEM item=${event.item} (${itemDesc(event.item)}) ` +
+			`whitelist=${hit ? 'HIT' : 'miss'} owners=${owners ? owners.join(',') : '(no owners field)'} ` +
+			`mine=${mine} enabled=${mod.settings.enabled} markers=${mod.settings.markers}`);
+		if (!mod.settings.enabled || !mod.settings.markers || !hit || !mine) return;
+		spawnMarker(event.gameId, event.loc);
+		droppedItems.set(String(event.gameId), Object.assign({}, event, { name: itemDesc(event.item) }));
 	}
-	
-	//functions to spawn and remove a marker at the location of a given gameId (Item, npc, etc.)
+
+	function itemDesc(s) {
+		try {
+			const data = mod.game.data.items.get(s);
+			return data ? data.name : 'Undefined';
+		} catch (err) {
+			return 'Undefined';
+		}
+	}
+	function linkItem(item) {
+		return MSG.RED('<ChatLinkAction param="1#####' + item + '@-1">[' + itemDesc(item) + ']</ChatLinkAction>');
+	}
+
+	function markerGameId(gameId) {
+		return (typeof gameId === 'bigint' ? gameId : BigInt(gameId)) * 10n;
+	}
+
 	function spawnMarker(gameId, loc) {
-		if (spawnedMarkers.has(gameId)) return;
-	
-		const itemLoc = { ...loc };
-		itemLoc.z -= 100;
-	
-		mod.send("S_SPAWN_DROPITEM", mod.majorPatchVersion >= 99 ? 9 : 8, {
-			"gameId": gameId * 10n,
-			"loc": itemLoc,
-			"item": mod.settings.markerItem,
-			"amount": 1,
-			"expiry": 0,
-			"owners": []
+		const key = String(gameId);
+		if (spawnedMarkers.has(key)) return;
+		const itemLoc = { ...(loc || {}) };
+		if (typeof itemLoc.z === 'number') itemLoc.z -= 100;
+		const preferred = mod.majorPatchVersion >= 99 ? 9 : (hookedVersions.S_SPAWN_DROPITEM || 8);
+		const sent = sendAnyVersion('S_SPAWN_DROPITEM', preferred, {
+			gameId: markerGameId(gameId),
+			loc: itemLoc,
+			item: Number(mod.settings.markerItem),
+			amount: 1,
+			expiry: 0,
+			owners: [],
 		});
-		spawnedMarkers.add(gameId);
+		if (sent !== null) {
+			spawnedMarkers.add(key);
+			debugLog(`Marker spawned for drop ${key} (marker item ${mod.settings.markerItem})`);
+		}
 	}
-	
-	function sDespawnDropItem(event){
-		//remove marker and clean up droppedItems list
-		if (spawnedMarkers.has(event.gameId)) despawnMarker(event.gameId);
-		droppedItems.delete(event.gameId);
-    }
-	
+
+	function sDespawnDropItem(event) {
+		if (!event) return;
+		const key = String(event.gameId);
+		if (spawnedMarkers.has(key)) despawnMarker(event.gameId);
+		droppedItems.delete(key);
+	}
+
 	function despawnMarker(gameId) {
-		mod.send("S_DESPAWN_DROPITEM", 4, {
-			"gameId": gameId * 10n
+		const preferred = hookedVersions.S_DESPAWN_DROPITEM || 4;
+		sendAnyVersion('S_DESPAWN_DROPITEM', preferred, {
+			gameId: markerGameId(gameId),
 		});
-		spawnedMarkers.delete(gameId);
-	}	
-	
-	//TODO: make a proper destructor at some point.
+		spawnedMarkers.delete(String(gameId));
+		debugLog(`Marker removed for drop ${String(gameId)}`);
+	}
+
 	this.destructor = () => {
 		droppedItems.clear();
 		spawnedMarkers.clear();
-		mod.command.remove("map");
+		mod.command.remove('map');
 	};
 };
 
 
 class TeraMessage {
-	constructor(mod) {
+	constructor(mod, sendAnyVersion) {
 		this.mod = mod;
+		this.sendAnyVersion = sendAnyVersion;
 	}
-	//HTML colors
 	clr(text, hexColor) {
 		return `<font color="${hexColor}">${text}</font>`;
 	}
@@ -184,35 +340,35 @@ class TeraMessage {
 	PIK(text) {
 		return `<font color="#FF00DC">${text}</font>`;
 	}
-	
-	//Tera chat channels
+
 	chat(msg) {
 		this.mod.command.message(msg);
 	}
 	party(msg) {
-		this.mod.send("S_CHAT", this.mod.majorPatchVersion >= 108 ? 4 : 3, {
-			"channel": 21,
-			"message": msg
+		// Local-only fake party notice, shown just to yourself.
+		this.sendAnyVersion('S_CHAT', this.mod.majorPatchVersion >= 108 ? 4 : 3, {
+			channel: 21,
+			message: msg,
 		});
 	}
-	partyOut(msg) { //Send to party notice chat.
-		this.mod.send("C_CHAT", 1, {
-			"channel": 21,
-			"message": msg
+	partyOut(msg) { // Send to party notice chat (real packet to server).
+		this.sendAnyVersion('C_CHAT', 1, {
+			channel: 21,
+			message: msg,
 		});
 	}
 	raids(msg) {
-		this.mod.send("S_CHAT", this.mod.majorPatchVersion >= 108 ? 4 : 3, {
-			"channel": 25,
-			"message": msg
+		this.sendAnyVersion('S_CHAT', this.mod.majorPatchVersion >= 108 ? 4 : 3, {
+			channel: 25,
+			message: msg,
 		});
 	}
 	alert(msg, type) {
-		this.mod.send("S_DUNGEON_EVENT_MESSAGE", 2, {
-			"type": type,
-			"chat": false,
-			"channel": 0,
-			"message": msg
+		this.sendAnyVersion('S_DUNGEON_EVENT_MESSAGE', 2, {
+			type: type,
+			chat: false,
+			channel: 0,
+			message: msg,
 		});
 	}
 }

@@ -1,5 +1,5 @@
 {
-    "version": 1,
+    "version": 2,
     "data": {
         "whitelist": {
             "206858": "Go to Tulufan then head south to the three trees.",
@@ -12,6 +12,8 @@
         "notifyParty": true,
         "tips": true,
         "markers": true,
-        "markerItem": "88704"
+        "markerItem": 88704,
+        "debug": false,
+        "loginMessage": true
     }
 }
