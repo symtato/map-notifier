@@ -19,7 +19,12 @@ function freshDefaults() {
     return JSON.parse(JSON.stringify(DefaultSettings));
 }
 
-module.exports = function MigrateSettings(from_ver, to_ver, settings) {
+// Exposed so index.js reset uses the same defaults (single source
+// of truth for migrator + reset; config.json ships the same copy).
+module.exports = MigrateSettings;
+module.exports.DefaultSettings = DefaultSettings;
+
+function MigrateSettings(from_ver, to_ver, settings) {
     if (from_ver === undefined) {
         // Migrate legacy config file: saved choices win, new defaults
         // fill in anything the old file did not have.

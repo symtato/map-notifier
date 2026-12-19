@@ -1,6 +1,16 @@
 'use strict';
 
-// map-notifier v0.1.2 — TERA Ascendant test build.
+// map-notifier v0.2.0 — TERA Ascendant test build.
+// v0.2.0: whitelist management in chat — /8 map list prints a
+// clickable [Remove] beside each entry (no item link needed), and
+// /8 map reset restores the five default maps behind a clickable
+// [Yes]/[No] confirm. Clicks are fake item links (technique from
+// Yet-Another-Relog-Mod via auto-card-consume): clicking sends
+// C_REQUEST_NONDB_ITEM_INFO with a sentinel item id, intercepted
+// below. Sentinel base 54271000 is offset from auto-card-consume's
+// 54270001-54270004 so the two mods cannot cross-talk. Remove
+// sentinels are never reused within a session, so a stale click
+// from an old list resolves to its original entry or no-ops.
 // v0.1.2: equalized loot (everyone in the party gets a copy) fires
 // both the party and own loot messages for one pickup; same-item
 // notices within 2 seconds are deduped to a single ping.
@@ -12,7 +22,7 @@
 // message, and opt-in debug logging so one in-game test run shows
 // exactly which packet definitions / system-message ids Ascendant uses.
 
-const VERSION = '0.1.2';
+const VERSION = '0.2.0';
 
 module.exports = function MapNotifier(mod) {
 	const MSG = new TeraMessage(mod, sendAnyVersion);
@@ -34,6 +44,82 @@ module.exports = function MapNotifier(mod) {
 	}
 	if (!mod.settings.whitelist || typeof mod.settings.whitelist !== 'object') {
 		mod.settings.whitelist = {};
+	}
+
+	// Default whitelist lives in settings_migrator.js (single source
+	// for migrator + reset; config.json ships the same copy for
+	// fresh installs). Guarded so a require failure can't kill load.
+	let DEFAULT_WHITELIST = {};
+	try {
+		const migrator = require('./settings_migrator.js');
+		if (migrator && migrator.DefaultSettings && migrator.DefaultSettings.whitelist) {
+			DEFAULT_WHITELIST = migrator.DefaultSettings.whitelist;
+		}
+	} catch (err) { /* reset reports unavailable; everything else works */ }
+
+	// Clickable chat buttons via fake item links. Font color wraps
+	// the WHOLE ChatLinkAction, brackets inside the link; color
+	// inside link text makes the client drop the line (verified in
+	// auto-card-consume, 2026-12-14/15).
+	const SENTINEL_BASE = 54271000;      // map-notifier only; autocard: 54270001+
+	const RESET_YES_ID = SENTINEL_BASE + 901;
+	const RESET_NO_ID = SENTINEL_BASE + 902;
+	let nextRemoveSentinel = SENTINEL_BASE + 1;
+	const removeSentinels = new Map();   // sentinel id -> whitelist item id (string)
+	let resetPending = false;
+
+	function button(id, label, color) {
+		const inner = `<ChatLinkAction param="1#####${id}@-1@Hail">[${label}]</ChatLinkAction>`;
+		return `<font color="${color}">${inner}</font>`;
+	}
+	function persistSettings() {
+		try { if (typeof mod.saveSettings === 'function') mod.saveSettings(); } catch (err) { /* Toolbox also saves on unload */ }
+	}
+	function printList() {
+		const keys = Object.keys(mod.settings.whitelist);
+		if (!keys.length) {
+			mod.command.message('Map Notifier whitelist is empty. "/8 map reset" restores the five default maps.');
+			return;
+		}
+		const lines = [`Map Notifier whitelist (${keys.length}):`];
+		for (const key of keys) {
+			const sentinel = nextRemoveSentinel++;
+			removeSentinels.set(sentinel, key);
+			const tip = mod.settings.whitelist[key];
+			lines.push(`${linkItem(Number(key))} (${key}) tip: ${tip === undefined ? '(no tip)' : tip} ` +
+				button(sentinel, 'Remove', '#FF6B6B'));
+		}
+		// Pace lines so multi-line panels arrive in order and aren't dropped.
+		lines.forEach((line, i) => setTimeout(() => mod.command.message(line), i * 100));
+	}
+	function removeEntry(itemId, via, reprint) {
+		const key = String(itemId);
+		if (!(key in mod.settings.whitelist)) {
+			debugLog(`Remove via ${via}: item=${key} not on whitelist (stale click?), no-op.`);
+			mod.command.message(`Map Notifier: item ${key} is not on the whitelist (already removed?).`);
+			return false;
+		}
+		const name = itemDesc(Number(key));
+		delete mod.settings.whitelist[key];
+		persistSettings();
+		debugLog(`Remove via ${via}: item=${key} (${name}) removed from whitelist.`);
+		mod.command.message(`Map Notifier: removed ${name} (${key}) from the whitelist.`);
+		if (reprint) printList();
+		return true;
+	}
+	function doReset(via) {
+		resetPending = false;
+		if (!Object.keys(DEFAULT_WHITELIST).length) {
+			debugLog(`Reset via ${via}: default whitelist unavailable (migrator require failed).`);
+			mod.command.message('Map Notifier: default whitelist unavailable, reset aborted. Nothing changed.');
+			return;
+		}
+		// Only the whitelist resets; every other setting is preserved.
+		mod.settings.whitelist = JSON.parse(JSON.stringify(DEFAULT_WHITELIST));
+		persistSettings();
+		debugLog(`Reset via ${via}: whitelist restored to ${Object.keys(mod.settings.whitelist).length} default maps.`);
+		mod.command.message('Map Notifier: whitelist reset to the five default Naslow\'s maps.');
+		printList();
 	}
 
 	let droppedItems = new Map(),
@@ -117,28 +203,35 @@ module.exports = function MapNotifier(mod) {
 			mod.settings.markerItem = parsedId;
 		},
 		list(action, id, tip) {
-			if (!id) {
-				const keys = Object.keys(mod.settings.whitelist);
-				if (!keys.length) return mod.command.message('Map Notifier whitelist is empty.');
-				keys.forEach(key => {
-					mod.command.message(`${linkItem(Number(key))} (${key}) tip: ${mod.settings.whitelist[key]}`);
-				});
-			} else {
-				const matchedId = id.match(regexId);
-				if (!matchedId) return mod.command.message(`${id} is not a valid item id, consult readme for an example`);
-				const parsedId = parseInt(matchedId[1], 10);
-				if (action === 'add') {
-					mod.settings.whitelist[parsedId] = tip;
-					mod.command.message(`added item ${linkItem(parsedId)} to whitelist with tip ${tip}`);
-				} else if (action === 'remove') {
-					if (!(parsedId in mod.settings.whitelist)) {
-						mod.command.message(`Item ${linkItem(parsedId)} was not found on whitelist`);
-						return;
-					}
-					delete mod.settings.whitelist[parsedId];
-					mod.command.message(`removed item ${linkItem(parsedId)} from whitelist`);
-				}
+			if (!id) return printList();
+			const matchedId = id.match(regexId);
+			if (!matchedId) return mod.command.message(`${id} is not a valid item id, consult readme for an example`);
+			const parsedId = parseInt(matchedId[1], 10);
+			if (action === 'add') {
+				mod.settings.whitelist[parsedId] = tip;
+				persistSettings();
+				mod.command.message(`added item ${linkItem(parsedId)} to whitelist with tip ${tip}`);
+			} else if (action === 'remove') {
+				// Typed fallback; the clickable [Remove] in /8 map list
+				// needs no item link.
+				removeEntry(parsedId, 'typed command', false);
 			}
+		},
+		reset(arg) {
+			const answer = typeof arg === 'string' ? arg.toLowerCase() : '';
+			if (answer === 'yes') return doReset('typed command');
+			if (answer === 'no') {
+				resetPending = false;
+				debugLog('Reset cancelled via typed command.');
+				return mod.command.message('Map Notifier: whitelist reset cancelled, nothing changed.');
+			}
+			resetPending = true;
+			debugLog('Reset confirm prompt shown (clickable Yes/No, typed /8 map reset yes|no fallback).');
+			mod.command.message(
+				'Map Notifier: reset the whitelist to the five default Naslow\'s maps? ' +
+				'Custom entries will be wiped. Other settings are kept. ' +
+				button(RESET_YES_ID, 'Yes', '#7CFC00') + ' ' + button(RESET_NO_ID, 'No', '#FF6B6B') +
+				' (or type /8 map reset yes)');
 		},
 		// Optional, not necessary for normal use: verbose Toolbox-log
 		// diagnostics for checking packet definitions and loot parsing
@@ -389,6 +482,41 @@ module.exports = function MapNotifier(mod) {
 		});
 		spawnedMarkers.delete(String(gameId));
 		debugLog(`Marker removed for drop ${String(gameId)}`);
+	}
+
+	// Intercept clicks on our fake-item-link buttons before any
+	// tooltip request reaches the server. Guarded so a missing
+	// packet definition can't kill module load; typed commands
+	// remain as fallback for every button.
+	try {
+		mod.hook('C_REQUEST_NONDB_ITEM_INFO', '*', event => {
+			const id = event && event.item;
+			if (typeof id !== 'number') return;
+			if (removeSentinels.has(id)) {
+				debugLog(`Click: sentinel=${id} action=remove item=${removeSentinels.get(id)}`);
+				removeEntry(removeSentinels.get(id), 'click', true);
+				return false;
+			}
+			if (id === RESET_YES_ID || id === RESET_NO_ID) {
+				debugLog(`Click: sentinel=${id} action=reset-${id === RESET_YES_ID ? 'yes' : 'no'} pending=${resetPending}`);
+				if (!resetPending) {
+					mod.command.message('Map Notifier: no whitelist reset is waiting for an answer.');
+				} else if (id === RESET_YES_ID) {
+					doReset('click');
+				} else {
+					resetPending = false;
+					mod.command.message('Map Notifier: whitelist reset cancelled, nothing changed.');
+				}
+				return false;
+			}
+			if (id > SENTINEL_BASE && id < SENTINEL_BASE + 1000) {
+				debugLog(`Click: sentinel=${id} unknown/stale in map-notifier range, ignored.`);
+				mod.command.message('Map Notifier: that button is stale; run /8 map list for fresh buttons.');
+				return false;
+			}
+		});
+	} catch (err) {
+		debugLog('Clickable button hook unavailable; typed commands still work.', err && err.message);
 	}
 
 	this.destructor = () => {

@@ -1,7 +1,7 @@
 {
     "name": "map-notifier",
     "author": "Maxeman (original), symtato (Ascendant fork)",
-    "description": "Automatic alerts for Naslow's maps that drop in dungeons, and says who got it. /8 map toggles it. Ascendant test build.",
+    "description": "Automatic alerts for Naslow's maps that drop in dungeons, and says who got it. /8 map toggles it, /8 map list manages the whitelist with clickable remove buttons, /8 map reset restores defaults. Ascendant test build.",
     "options": {
         "niceName": "Map Notifier",
         "reloadable": true,
@@ -10,7 +10,7 @@
         "settingsMigrator": "settings_migrator.js"
     },
     "disableAutoUpdate": false,
-    "version": "0.1.2",
+    "version": "0.2.0",
     "servers": [
         "https://raw.githubusercontent.com/symtato/map-notifier/main/"
     ],

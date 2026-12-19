@@ -1,9 +1,9 @@
 {
     "files": {
-        "README.md": "e8cc1b5d8af0d9ae0a5193bdf195d5cce58598c64799ca9d6ba4768f2859759e",
-        "index.js": "c1e0e65bb5a2cb1e25748edd98bcd84a54f4e3cdcf04f3c9c670293d241253e7",
-        "module.json": "a9f694289f9ff76538dd030a3a2fdd47fe48fe9189bb036edeaa3b082e44a9a6",
-        "settings_migrator.js": "a3de18e366a2f5a11320d94aa40a5d8d4506101258c0bb8602a99bbe64a12de8",
+        "README.md": "10dfd29a0c1edec2b9029a36a836d2b892081dc75b49268d1600224377170afd",
+        "index.js": "2c1fa16b6976b6f903782dff8834bb80270fcac82e0803ca0b0d691bc843990f",
+        "module.json": "04a88f887fafcd35e9d9375836ddb6c48e52e17e7ab93bd3ea1009379ba5ac74",
+        "settings_migrator.js": "9086ee20b45a2058928c3e1e70a2f6937e4f866254bc9e7a0508f93ac596d716",
         "config.json": {
             "hash": "1737fe655bf81d6e1ea05695defd7a508ef1ac3dabda8d14cb935719a0ffecea",
             "overwrite": false

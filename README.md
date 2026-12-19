@@ -19,7 +19,12 @@ both verified in game, with own loot naming the player from
 v0.1.2 dedupes equalized loot: when everyone in the party gets a copy,
 both loot messages fire for one pickup, so same-item notices within
 2 seconds now send a single ping (the suppressed copy is logged in
-debug). Turn on `/8 map debug` while testing and check the Toolbox
+debug). v0.2.0 adds whitelist management in chat: `/8 map list`
+prints a clickable [Remove] beside each entry (no item link needed,
+for entries you no longer have) and `/8 map reset` restores the five
+default maps behind a clickable [Yes]/[No] confirm. The clickable
+buttons are mock-tested but **unverified in game** until tested on
+Ascendant; typed commands remain as fallback for every button. Turn on `/8 map debug` while testing and check the Toolbox
 log; the `Loot parsed` line shows the branch (party/local) and where
 the name came from.
 
@@ -49,11 +54,13 @@ update, wait a few minutes and restart Toolbox again.
 
 **/8 map markerItem [chat linked item]** | Sets the item used for creating markers. (default is 88704, Velika Banquet Coin)
 
-**/8 map list** | Lists the current whitelist items, ids, and tips in toolbox chat. If a name shows as Undefined, that item id does not exist on this server.
+**/8 map list** | Lists the current whitelist items, ids, and tips in toolbox chat, each with a clickable **[Remove]** beside it. Clicking removes that entry and reprints the list; no item link needed. If a name shows as Undefined, that item id does not exist on this server.
 
 **/8 map list add [chat linked item] "Tip text goes here. Use quotes. (optional)"** | Adds an item to the whitelist with the optional tip. (default is the 5 Naslow's treasure maps)
 
-**/8 map list remove [chat linked item]** | Removes an item from the whitelist.
+**/8 map list remove [chat linked item]** | Removes an item from the whitelist. *(fallback for the clickable [Remove] in `/8 map list`)*
+
+**/8 map reset** | Restores the whitelist to the five default Naslow's maps, wiping custom entries. Asks first with clickable **[Yes]** / **[No]**; `/8 map reset yes` confirms and `/8 map reset no` cancels by typing. Only the whitelist resets; other settings are kept.
 
 **/8 map debug** | *(optional, not necessary for normal use)* Toggles verbose debug logging to the Toolbox log: hooked packet definition versions, every loot system message with parsed item id / player / whitelist hit or miss, and marker spawns. Default off. Debug logging works even while notifications are toggled off.
 
