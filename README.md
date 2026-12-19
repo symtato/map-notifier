@@ -22,9 +22,16 @@ both loot messages fire for one pickup, so same-item notices within
 debug). v0.2.0 adds whitelist management in chat: `/8 map list`
 prints a clickable [Remove] beside each entry (no item link needed,
 for entries you no longer have) and `/8 map reset` restores the five
-default maps behind a clickable [Yes]/[No] confirm. The clickable
-buttons are mock-tested but **unverified in game** until tested on
-Ascendant; typed commands remain as fallback for every button. Turn on `/8 map debug` while testing and check the Toolbox
+default maps behind a clickable [Yes]/[No] confirm; both verified in
+game on Ascendant, including removing a map and resetting it back.
+Typed commands remain as fallback for every button. v0.2.1 makes the
+equalized dedupe smarter: equalized loot fires one of each message
+source (party @379 + own @679) for one pickup, so only a cross-source
+same-item notice within 1 second is suppressed. Two separate drops of
+the same item looted near-instantly (same source twice) each ping with
+the looter's name. Known residual edge: your own drop plus a party
+member's separate drop of the same item within 1 second still looks
+like equalized loot, so the second ping is suppressed. Turn on `/8 map debug` while testing and check the Toolbox
 log; the `Loot parsed` line shows the branch (party/local) and where
 the name came from.
 

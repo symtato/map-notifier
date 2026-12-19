@@ -1,6 +1,12 @@
 'use strict';
 
-// map-notifier v0.2.0 — TERA Ascendant test build.
+// map-notifier v0.2.1 — TERA Ascendant test build.
+// v0.2.1: smarter equalized-loot dedupe. Equalized loot fires one
+// of each source (@379 party + @679 own) for one pickup, so only a
+// cross-source same-item notice within 1 second is suppressed. A
+// same-source repeat is a genuine second drop and pings normally
+// with that player's name. Residual edge: own drop + a party
+// member's separate drop within 1s still looks equalized.
 // v0.2.0: whitelist management in chat — /8 map list prints a
 // clickable [Remove] beside each entry (no item link needed), and
 // /8 map reset restores the five default maps behind a clickable
@@ -22,7 +28,7 @@
 // message, and opt-in debug logging so one in-game test run shows
 // exactly which packet definitions / system-message ids Ascendant uses.
 
-const VERSION = '0.2.0';
+const VERSION = '0.2.1';
 
 module.exports = function MapNotifier(mod) {
 	const MSG = new TeraMessage(mod, sendAnyVersion);
@@ -126,11 +132,14 @@ module.exports = function MapNotifier(mod) {
 		spawnedMarkers = new Set();
 	let ownName = null;      // captured at S_LOGIN, name fallback
 	let trackedInParty = false; // fallback if mod.game.party is absent
-	// Equalized loot fires both @379 and @679 for one pickup (one copy
-	// per party member), so same-item notices inside this window are
-	// one ping. Keyed by item id; different items never dedupe.
-	const DEDUPE_WINDOW_MS = 2000;
-	const lastNoticeAt = new Map();
+	// Equalized loot fires one of each source (@379 party + @679 own)
+	// for one pickup (one copy per party member), so only a
+	// cross-source same-item notice inside this window is suppressed.
+	// A same-source repeat is a genuine second drop and pings
+	// normally. Reference is the last unsuppressed notice per item
+	// id; different items never dedupe.
+	const DEDUPE_WINDOW_MS = 1000;
+	const lastNotice = new Map(); // item -> { at, partyLoot }
 
 	const hookedVersions = {};
 	const sendVersions = {};
@@ -395,18 +404,19 @@ module.exports = function MapNotifier(mod) {
 		if (!hit || !mod.settings.enabled) return;
 
 		const now = Date.now();
-		const lastAt = lastNoticeAt.get(item);
-		if (lastAt !== undefined && now - lastAt < DEDUPE_WINDOW_MS) {
+		const ref = lastNotice.get(item);
+		if (ref && now - ref.at < DEDUPE_WINDOW_MS && ref.partyLoot !== partyLoot) {
 			debugLog(`Duplicate loot notice suppressed: item=${item} (${itemDesc(item)}) ` +
-				`source=${partyLoot ? 'party' : 'own'} ${now - lastAt}ms after first notice ` +
-				`(equalized loot copy)`);
+				`source=${partyLoot ? 'party' : 'own'} ` +
+				`referenceSource=${ref.partyLoot ? 'party' : 'own'} ` +
+				`${now - ref.at}ms after reference notice (equalized loot copy)`);
 			return;
 		}
-		lastNoticeAt.set(item, now);
+		lastNotice.set(item, { at: now, partyLoot });
 		// Keep the map from growing across a long session.
-		if (lastNoticeAt.size > 64) {
-			for (const [id, at] of lastNoticeAt) {
-				if (now - at >= DEDUPE_WINDOW_MS) lastNoticeAt.delete(id);
+		if (lastNotice.size > 64) {
+			for (const [id, entry] of lastNotice) {
+				if (now - entry.at >= DEDUPE_WINDOW_MS) lastNotice.delete(id);
 			}
 		}
 
