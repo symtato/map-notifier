@@ -10,7 +10,7 @@
         "settingsMigrator": "settings_migrator.js"
     },
     "disableAutoUpdate": false,
-    "version": "0.1.1",
+    "version": "0.1.2",
     "servers": [
         "https://raw.githubusercontent.com/symtato/map-notifier/main/"
     ],

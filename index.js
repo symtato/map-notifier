@@ -1,6 +1,9 @@
 'use strict';
 
-// map-notifier v0.1.1 — TERA Ascendant test build.
+// map-notifier v0.1.2 — TERA Ascendant test build.
+// v0.1.2: equalized loot (everyone in the party gets a copy) fires
+// both the party and own loot messages for one pickup; same-item
+// notices within 2 seconds are deduped to a single ping.
 // v0.1.1: solo loot now shows a local notice (party C_CHAT is dropped
 // with no party), and the looter name is sanitized with alternate token
 // keys + own-name fallback so it never prints "undefined".
@@ -9,7 +12,7 @@
 // message, and opt-in debug logging so one in-game test run shows
 // exactly which packet definitions / system-message ids Ascendant uses.
 
-const VERSION = '0.1.1';
+const VERSION = '0.1.2';
 
 module.exports = function MapNotifier(mod) {
 	const MSG = new TeraMessage(mod, sendAnyVersion);
@@ -37,6 +40,11 @@ module.exports = function MapNotifier(mod) {
 		spawnedMarkers = new Set();
 	let ownName = null;      // captured at S_LOGIN, name fallback
 	let trackedInParty = false; // fallback if mod.game.party is absent
+	// Equalized loot fires both @379 and @679 for one pickup (one copy
+	// per party member), so same-item notices inside this window are
+	// one ping. Keyed by item id; different items never dedupe.
+	const DEDUPE_WINDOW_MS = 2000;
+	const lastNoticeAt = new Map();
 
 	const hookedVersions = {};
 	const sendVersions = {};
@@ -292,6 +300,22 @@ module.exports = function MapNotifier(mod) {
 			`notifyParty=${mod.settings.notifyParty} inParty=${inParty} ` +
 			`branch=${useParty ? 'party' : 'local'}`);
 		if (!hit || !mod.settings.enabled) return;
+
+		const now = Date.now();
+		const lastAt = lastNoticeAt.get(item);
+		if (lastAt !== undefined && now - lastAt < DEDUPE_WINDOW_MS) {
+			debugLog(`Duplicate loot notice suppressed: item=${item} (${itemDesc(item)}) ` +
+				`source=${partyLoot ? 'party' : 'own'} ${now - lastAt}ms after first notice ` +
+				`(equalized loot copy)`);
+			return;
+		}
+		lastNoticeAt.set(item, now);
+		// Keep the map from growing across a long session.
+		if (lastNoticeAt.size > 64) {
+			for (const [id, at] of lastNoticeAt) {
+				if (now - at >= DEDUPE_WINDOW_MS) lastNoticeAt.delete(id);
+			}
+		}
 
 		const itemString = `${MSG.BLU('Map Notifier: ')}${linkItem(item)}${MSG.BLU(' picked up by ')} ${MSG.clr(player, '#bf80ff')}`;
 		useParty ? MSG.partyOut(itemString) : MSG.party(itemString);

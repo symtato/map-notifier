@@ -8,15 +8,20 @@ fallback, a guarded loot parser, a login state message, and opt-in debug
 logging. Fixes found here are offered back upstream. No license file exists
 upstream; credit stays with Maxeman.
 
-**Status: Ascendant test build.** First in-game test confirmed the map
+**Status: Ascendant test build.** In-game testing confirmed the map
 item ids (206858-206862), whitelist names/links, control-loot silence,
-party toggle, and markers on Ascendant. v0.1.1 fixes the two issues that
-test found: solo loot now shows a local notice (the party packet is
-dropped with no party), and the looter name is sanitized with alternate
-token keys plus an own-name fallback so it never prints "undefined".
-Turn on `/8 map debug` while testing and check the Toolbox log; the
-`Loot parsed` line shows the branch (party/local) and where the name
-came from.
+party toggle, and markers on Ascendant. v0.1.1 fixed solo loot showing
+no notice (the party packet is dropped with no party, so solo loot now
+echoes locally) and the looter name printing "undefined" (names are
+sanitized, alternate token keys are tried, own-name fallback last);
+both verified in game, with own loot naming the player from
+`PartyPlayerName` on @679 and party loot from `UserName` on @379.
+v0.1.2 dedupes equalized loot: when everyone in the party gets a copy,
+both loot messages fire for one pickup, so same-item notices within
+2 seconds now send a single ping (the suppressed copy is logged in
+debug). Turn on `/8 map debug` while testing and check the Toolbox
+log; the `Loot parsed` line shows the branch (party/local) and where
+the name came from.
 
 # Quick start
 
