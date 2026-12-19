@@ -1,12 +1,15 @@
 'use strict';
 
-// map-notifier v0.1.0 — first TERA Ascendant test build.
+// map-notifier v0.1.1 — TERA Ascendant test build.
+// v0.1.1: solo loot now shows a local notice (party C_CHAT is dropped
+// with no party), and the looter name is sanitized with alternate token
+// keys + own-name fallback so it never prints "undefined".
 // Original mod by Maxeman (Maxeman5126/map-notifier); this fork adds
 // definition-version fallback, a guarded loot parser, a login state
 // message, and opt-in debug logging so one in-game test run shows
 // exactly which packet definitions / system-message ids Ascendant uses.
 
-const VERSION = '0.1.0';
+const VERSION = '0.1.1';
 
 module.exports = function MapNotifier(mod) {
 	const MSG = new TeraMessage(mod, sendAnyVersion);
@@ -32,6 +35,8 @@ module.exports = function MapNotifier(mod) {
 
 	let droppedItems = new Map(),
 		spawnedMarkers = new Set();
+	let ownName = null;      // captured at S_LOGIN, name fallback
+	let trackedInParty = false; // fallback if mod.game.party is absent
 
 	const hookedVersions = {};
 	const sendVersions = {};
@@ -155,7 +160,10 @@ module.exports = function MapNotifier(mod) {
 	// Login state message, once per login. Guarded so a missing or
 	// differently-versioned S_LOGIN can never kill module load.
 	try {
-		hookAnyVersion('S_LOGIN', 14, () => {
+		hookAnyVersion('S_LOGIN', 14, event => {
+			ownName = sanitizeName(event && event.name) || ownName;
+			trackedInParty = false;
+			debugLog(`S_LOGIN ownName=${ownName}`);
 			setTimeout(() => {
 				if (!mod.settings.loginMessage) return;
 				mod.command.message(
@@ -183,6 +191,54 @@ module.exports = function MapNotifier(mod) {
 	// Notifications of looted items by self and party.
 	hookAnyVersion('S_SYSTEM_MESSAGE', 1, e => sSystemMessage(e));
 	hookAnyVersion('S_SYSTEM_MESSAGE_LOOT_ITEM', 1, e => sSystemMessageLootItem(e));
+	// Party membership tracking for the solo local-echo branch.
+	// Guarded: if these packets don't exist on this build, the
+	// mod.game.party check in isInParty() still covers it.
+	try {
+		hookAnyVersion('S_PARTY_MEMBER_LIST', 7, event => {
+			const members = event && event.members;
+			trackedInParty = Array.isArray(members) ? members.length > 1 : true;
+			debugLog(`S_PARTY_MEMBER_LIST members=${Array.isArray(members) ? members.length : '?'} inParty=${trackedInParty}`);
+		});
+		hookAnyVersion('S_LEAVE_PARTY', 1, () => {
+			trackedInParty = false;
+			debugLog('S_LEAVE_PARTY inParty=false');
+		});
+	} catch (err) {
+		debugLog('Party tracking hooks unavailable:', err && err.message);
+	}
+
+	function isInParty() {
+		try {
+			if (mod.game && mod.game.party && typeof mod.game.party.inParty === 'boolean') {
+				return mod.game.party.inParty;
+			}
+		} catch (err) { /* fall through to tracked flag */ }
+		return trackedInParty;
+	}
+
+	// A name token can arrive as the literal string "undefined" on
+	// Ascendant, which is truthy and slips past || fallbacks.
+	function sanitizeName(value) {
+		if (typeof value !== 'string') return null;
+		const name = value.trim();
+		if (!name || /^(undefined|null)$/i.test(name)) return null;
+		return name;
+	}
+
+	function resolvePlayerName(tokens, partyLoot) {
+		const keys = ['PartyPlayerName', 'PlayerName', 'Name', 'UserName', 'CharacterName', 'LooterName'];
+		for (const key of keys) {
+			const name = sanitizeName(tokens[key]);
+			if (name) return { name, source: `token:${key}` };
+		}
+		debugLog('Name unresolved; token keys:', Object.keys(tokens).join(','),
+			'token values:', JSON.stringify(tokens));
+		const mine = sanitizeName(ownName) ||
+			sanitizeName(mod.game && mod.game.me && mod.game.me.name);
+		if (mine) return { name: mine, source: 'own-name-fallback' };
+		return { name: partyLoot ? '(unknown party member)' : '(me)', source: 'generic-fallback' };
+	}
 
 	function sysMsgId(message) {
 		if (typeof message !== 'string') return null;
@@ -223,20 +279,25 @@ module.exports = function MapNotifier(mod) {
 			debugLog('Could not parse item id from ItemName token:', itm, 'raw:', message);
 			return;
 		}
-		const player = partyLoot
-			? (tokens.PartyPlayerName || '(unknown party member)')
-			: (mod.game && mod.game.me && mod.game.me.name) || '(me)';
+		const resolved = resolvePlayerName(tokens, partyLoot);
+		const player = resolved.name;
 		const hit = item in mod.settings.whitelist;
+		const inParty = isInParty();
+		// Party C_CHAT is dropped by the server when solo, so the
+		// notice must echo locally unless actually in a party.
+		const useParty = mod.settings.notifyParty && inParty;
 		debugLog(`Loot parsed: item=${item} (${itemDesc(item)}) player=${player} ` +
-			`source=${partyLoot ? 'party' : 'own'} whitelist=${hit ? 'HIT' : 'miss'} ` +
-			`enabled=${mod.settings.enabled} notifyParty=${mod.settings.notifyParty}`);
+			`nameSource=${resolved.source} source=${partyLoot ? 'party' : 'own'} ` +
+			`whitelist=${hit ? 'HIT' : 'miss'} enabled=${mod.settings.enabled} ` +
+			`notifyParty=${mod.settings.notifyParty} inParty=${inParty} ` +
+			`branch=${useParty ? 'party' : 'local'}`);
 		if (!hit || !mod.settings.enabled) return;
 
 		const itemString = `${MSG.BLU('Map Notifier: ')}${linkItem(item)}${MSG.BLU(' picked up by ')} ${MSG.clr(player, '#bf80ff')}`;
-		mod.settings.notifyParty ? MSG.partyOut(itemString) : MSG.party(itemString);
+		useParty ? MSG.partyOut(itemString) : MSG.party(itemString);
 		if (mod.settings.whitelist[item] == undefined || !mod.settings.tips) return;
 		const tipString = `${MSG.BLU('Map Notifier Tip: ')}${MSG.BLU(mod.settings.whitelist[item])}`;
-		mod.settings.notifyParty ? MSG.partyOut(tipString) : MSG.party(tipString);
+		useParty ? MSG.partyOut(tipString) : MSG.party(tipString);
 	}
 
 	function sSpawnDropItem(event) {

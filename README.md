@@ -8,11 +8,15 @@ fallback, a guarded loot parser, a login state message, and opt-in debug
 logging. Fixes found here are offered back upstream. No license file exists
 upstream; credit stays with Maxeman.
 
-**Status: Ascendant test build.** Not yet verified in game on Ascendant.
-Whether the Naslow's map item ids (206858-206862), the loot system-message
-ids (@379 / @679), and the packet definition versions match Ascendant is
-exactly what the first test run is meant to reveal. Turn on `/8 map debug`
-for that run and check the Toolbox log.
+**Status: Ascendant test build.** First in-game test confirmed the map
+item ids (206858-206862), whitelist names/links, control-loot silence,
+party toggle, and markers on Ascendant. v0.1.1 fixes the two issues that
+test found: solo loot now shows a local notice (the party packet is
+dropped with no party), and the looter name is sanitized with alternate
+token keys plus an own-name fallback so it never prints "undefined".
+Turn on `/8 map debug` while testing and check the Toolbox log; the
+`Loot parsed` line shows the branch (party/local) and where the name
+came from.
 
 # Quick start
 
